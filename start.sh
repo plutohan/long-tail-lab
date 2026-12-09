@@ -23,6 +23,23 @@ fi
 if ! python3 test_collect.py >/dev/null 2>&1 || ! python3 test_analyze.py >/dev/null 2>&1; then echo "Offline tests failed. Stop."; exit 1; fi
 
 ADDR=$(solana $SOLANA_FLAGS address)
+CHECK_RPC=$(python3 -c 'import sys; a=sys.argv[1:]; print(a[a.index("--rpc")+1] if "--rpc" in a else "https://api.mainnet-beta.solana.com")' $COLLECT_FLAGS)
+# Guard on the chain, not only on files in this folder: refuse if this wallet already carries a prereg memo.
+EXISTING=$(python3 -c '
+import json, sys, urllib.request
+addr, rpc = sys.argv[1], sys.argv[2]
+body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getSignaturesForAddress", "params": [addr, {"limit": 200}]}).encode()
+req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", "User-Agent": "longtail-lab"})
+res = json.load(urllib.request.urlopen(req, timeout=30))
+if "result" not in res:
+    sys.exit("rpc error: " + str(res.get("error"))[:200])
+hits = [s["signature"] for s in res["result"] if s.get("memo") and "longtail-lab prereg v1" in s["memo"]]
+print(hits[0] if hits else "")
+' "$ADDR" "$CHECK_RPC") || { echo "Could not check the wallet's past memos. Not signing."; exit 1; }
+if [ -n "$EXISTING" ]; then
+  echo "This wallet already signed a prereg memo: $EXISTING. Do not sign again. Start or resume with:"
+  echo "  caffeinate -i python3 collect.py start --sig $EXISTING $COLLECT_FLAGS"; exit 1
+fi
 BAL=$(solana $SOLANA_FLAGS balance | cut -d' ' -f1)
 if ! python3 -c "import sys; sys.exit(0 if float('$BAL') >= 0.0001 else 1)"; then
   echo "Wallet $ADDR has $BAL SOL. Send it at least 0.001 SOL for the fee, then run ./start.sh again."; exit 1
