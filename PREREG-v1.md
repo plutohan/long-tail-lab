@@ -1,10 +1,16 @@
 # Long Tail Lab: pre-registration v1 (two replications)
 
-Status: DRAFT until its SHA-256 is written in a Solana mainnet memo. Time zero (T0) for both experiments is the block time of that memo transaction. No data for either experiment is collected before T0.
+Status: DRAFT until its SHA-256 is written in a Solana mainnet memo of the form `longtail-lab prereg v1 sha256:<hash> t0:<YYYY-MM-DDTHH:MMZ>`. Time zero (T0) for both experiments is the time written in that memo, which must be at least 15 minutes after the memo's block time. No data for either experiment is collected before T0.
 
 Data sources. Selection and chart value: CoinGecko onchain API (GeckoTerminal endpoints `/networks/solana/trending_pools`, `/new_pools`, `/pools/{pool}/trades`, `/tokens/{mint}`). Realizable value: Jupiter lite-api `/swap/v1/quote` with slippageBps=300, quoting the SAME raw token amount at every horizon.
 
-Missing-data rule (both experiments). An HTTP error, timeout or empty reply is retried up to 5 times over 15 minutes. A quote still missing after that is MISSING: listed by name, excluded from the totals, never counted as 0. Only a Jupiter reply whose errorCode is NO_ROUTES_FOUND counts as 0 USDC. Totals are also reported with every MISSING quote set to 0 and set to its entry value, as bounds.
+Unsellable rule (both experiments). A Jupiter quote reply whose errorCode is NO_ROUTES_FOUND, COULD_NOT_FIND_ANY_ROUTE, TOKEN_NOT_TRADABLE or ROUTE_PLAN_DOES_NOT_CONSUME_ALL_THE_AMOUNT means the amount cannot be sold through this router at that moment and counts as 0 USDC.
+
+Missing-data rule (outcome quotes, both experiments). Any other HTTP error, timeout or empty reply is retried, 5 attempts over 15 minutes. A quote still missing after that is MISSING: listed by name, never counted as 0, and excluded from both sides of every comparison it belongs to (paired exclusion). Totals are also reported with every MISSING quote set to 0 and set to its entry value, as bounds.
+
+Entry and buy quotes (taken at observation time) get up to 3 attempts within 1 minute. A token whose entry or buy quote is still missing is not sampled and is listed by name; in E2 the next-youngest token takes its place.
+
+Deviations, decided now. A list page that fails 3 times is logged. An E1 polling round more than 5 minutes late is skipped and logged, never run outside its slot. An E2 cohort is formed only from all 5 list pages; if a page keeps failing it is retried every 5 minutes inside the cohort's 30-minute window, and after that the cohort is formed from the pages that loaded and flagged. Cohorts, E2 reads and E1 outcome quotes taken more than 30 minutes after their scheduled time are flagged; they stay in the primary analysis and a sensitivity analysis without them is also reported.
 
 Trade-cap rule (E1). The pool-trades call returns at most 300 trades. For each token record how many trades came back and the oldest trade time. If 300 came back and the oldest is later than t-180 min, its large-sell count is a lower bound: the token is reported but excluded from the bucket analysis.
 
@@ -25,4 +31,4 @@ Primary: the median of (sell quote / 20) over all 30 tokens, and each cohort's t
 Descriptive: how many of the 30 have a CoinGecko value more than 50% away from their real sell quote, with each one's pool reserve (the first cohort had one drained pool whose last trade implied $916,374 while the quote was $0.09).
 
 ## Limits written in advance
-One week, small samples, one venue for realizable value. A Jupiter quote is what a sell would have returned at that moment, not an executed trade. Results are evidence about these samples, not about all Solana tokens.
+One week, small samples, one venue for realizable value. Quotes come from Jupiter's Metis /swap/v1/quote (lite-api), which Jupiter no longer actively maintains; a market removed from Metis routing can still be sellable through other routers, so 'unsellable' means unsellable through Metis at that moment. A Jupiter quote is what a sell would have returned at that moment, not an executed trade. Results are evidence about these samples, not about all Solana tokens.
