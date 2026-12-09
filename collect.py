@@ -78,7 +78,7 @@ def t0_from_memo(tx, want_hash):
 
 def fetch_tx(sig, rpc=RPC):
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getTransaction",
-                       "params": [sig, {"encoding": "json", "maxSupportedTransactionVersion": 0, "commitment": "confirmed"}]}).encode()
+                       "params": [sig, {"encoding": "json", "maxSupportedTransactionVersion": 0, "commitment": "finalized"}]}).encode()
     req = urllib.request.Request(rpc, data=body, headers={"Content-Type": "application/json", **UA})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r).get("result")
@@ -410,11 +410,18 @@ def main():
             sys.exit("start needs --sig")
         h = prereg_hash()
         tx = None
-        for _ in range(12):  # a just-sent transaction can take a little while to show up
-            tx = fetch_tx(args.sig, args.rpc)
+        last_err = None
+        for _ in range(36):  # a just-sent transaction takes a while to finalize; the public RPC also rate-limits
+            try:
+                tx = fetch_tx(args.sig, args.rpc)
+            except Exception as e:
+                tx, last_err = None, f"{type(e).__name__}: {e}"
             if tx:
                 break
             time.sleep(5)
+        if not tx:
+            sys.exit(f"memo transaction {args.sig} not found after 3 minutes ({last_err or 'not finalized yet'}). "
+                     f"Do not sign again. Retry: caffeinate -i python3 collect.py start --sig {args.sig}")
         t0 = t0_from_memo(tx, h)
         if time.time() > t0 + START_GRACE and not args.force:
             sys.exit(f"T0 {iso(t0)} passed more than 5 minutes ago: early E1 rounds would be skipped. Use --force to accept that.")

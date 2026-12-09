@@ -16,6 +16,10 @@ DATA_T0=$(python3 -c 'import sys; a=sys.argv[1:]; print(a[a.index("--data")+1] i
 H=$(shasum -a 256 PREREG-v1.md | cut -d' ' -f1)
 if [ "$H" != "$WANT" ]; then echo "PREREG-v1.md hash is $H, expected $WANT. Stop."; exit 1; fi
 if [ -e "$DATA_T0" ]; then echo "Already started ($DATA_T0 exists). Resume with: caffeinate -i python3 collect.py start $COLLECT_FLAGS"; exit 1; fi
+if [ -s memo-signature.txt ]; then
+  echo "A memo was already signed: $(cat memo-signature.txt). Do not sign again. Start or resume with:"
+  echo "  caffeinate -i python3 collect.py start --sig $(cat memo-signature.txt) $COLLECT_FLAGS"; exit 1
+fi
 if ! python3 test_collect.py >/dev/null 2>&1 || ! python3 test_analyze.py >/dev/null 2>&1; then echo "Offline tests failed. Stop."; exit 1; fi
 
 ADDR=$(solana $SOLANA_FLAGS address)
@@ -32,10 +36,22 @@ if [ "$ANSWER" != "yes" ]; then echo "Not signed."; exit 1; fi
 T0=$(python3 -c 'import datetime as d; t=d.datetime.now(d.timezone.utc)+d.timedelta(minutes=25); print(t.strftime("%Y-%m-%dT%H:%MZ"))')
 MEMO="longtail-lab prereg v1 sha256:$H t0:$T0"
 echo "signing: $MEMO"
-OUT=$(solana $SOLANA_FLAGS transfer --with-memo "$MEMO" "$ADDR" 0.000001 --allow-unfunded-recipient 2>&1) || { echo "$OUT"; echo "Transfer failed. Nothing was signed."; exit 1; }
+set +e
+OUT=$(solana $SOLANA_FLAGS transfer --with-memo "$MEMO" "$ADDR" 0.000001 --allow-unfunded-recipient 2>&1)
+RC=$?
+set -e
 echo "$OUT"
 SIG=$(echo "$OUT" | grep -oE '[1-9A-HJ-NP-Za-km-z]{80,90}' | tail -1 || true)
-if [ -z "$SIG" ]; then echo "Could not read the signature from the output above. Start by hand: caffeinate -i python3 collect.py start --sig <signature>"; exit 1; fi
-echo "$SIG" > memo-signature.txt
+if [ -n "$SIG" ]; then echo "$SIG" > memo-signature.txt; fi
+if [ $RC -ne 0 ]; then
+  if [ -n "$SIG" ]; then
+    echo "The transfer reported an error after printing signature $SIG, so it may have landed. Do not sign again."
+    echo "Check it on an explorer, then: caffeinate -i python3 collect.py start --sig $SIG $COLLECT_FLAGS"
+  else
+    echo "The transfer failed before printing a signature. Check the wallet's recent transactions before signing again."
+  fi
+  exit 1
+fi
+if [ -z "$SIG" ]; then echo "Could not read the signature from the output above. Do not sign again; start by hand: caffeinate -i python3 collect.py start --sig <signature>"; exit 1; fi
 echo "signature saved to memo-signature.txt. Starting the collector; it waits until T0 $T0."
 exec caffeinate -i python3 collect.py start --sig "$SIG" $COLLECT_FLAGS
