@@ -1,0 +1,41 @@
+#!/bin/bash
+# Signs the PREREG-v1 memo on Solana and starts the collector in this terminal (about 72.5 hours).
+#   ./start.sh
+# T0 is set to 25 minutes after you confirm, so it is always at least 15 minutes after the memo's block time.
+# Keep the Mac on power and awake until the collector prints "all tasks final". If it stops, resume with:
+#   caffeinate -i python3 collect.py start
+# Testing only: SOLANA_FLAGS="-u <url> -k <keypair>" and COLLECT_FLAGS="--rpc <url> --data <dir>" point both at another cluster.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+WANT=644758f2816aa06bbd328d00ccd84100654a142bd328294ea5459d7a0afc0e37
+SOLANA_FLAGS=${SOLANA_FLAGS:-}
+COLLECT_FLAGS=${COLLECT_FLAGS:-}
+DATA_T0=$(python3 -c 'import sys; a=sys.argv[1:]; print(a[a.index("--data")+1] if "--data" in a else "data")' $COLLECT_FLAGS)/t0.json
+
+H=$(shasum -a 256 PREREG-v1.md | cut -d' ' -f1)
+if [ "$H" != "$WANT" ]; then echo "PREREG-v1.md hash is $H, expected $WANT. Stop."; exit 1; fi
+if [ -e "$DATA_T0" ]; then echo "Already started ($DATA_T0 exists). Resume with: caffeinate -i python3 collect.py start $COLLECT_FLAGS"; exit 1; fi
+if ! python3 test_collect.py >/dev/null 2>&1 || ! python3 test_analyze.py >/dev/null 2>&1; then echo "Offline tests failed. Stop."; exit 1; fi
+
+ADDR=$(solana $SOLANA_FLAGS address)
+BAL=$(solana $SOLANA_FLAGS balance | cut -d' ' -f1)
+if ! python3 -c "import sys; sys.exit(0 if float('$BAL') >= 0.0001 else 1)"; then
+  echo "Wallet $ADDR has $BAL SOL. Send it at least 0.001 SOL for the fee, then run ./start.sh again."; exit 1
+fi
+if [ -n "$SOLANA_FLAGS" ]; then echo "cluster: (test) $SOLANA_FLAGS"; else echo "cluster: $(solana config get | grep 'RPC URL' | tr -s ' ')"; fi
+echo "wallet:  $ADDR ($BAL SOL). This address and the memo become public on-chain, permanently."
+echo "memo:    longtail-lab prereg v1 sha256:$H t0:<25 minutes after you confirm>"
+read -r -p "Sign this memo now? Type yes: " ANSWER
+if [ "$ANSWER" != "yes" ]; then echo "Not signed."; exit 1; fi
+
+T0=$(python3 -c 'import datetime as d; t=d.datetime.now(d.timezone.utc)+d.timedelta(minutes=25); print(t.strftime("%Y-%m-%dT%H:%MZ"))')
+MEMO="longtail-lab prereg v1 sha256:$H t0:$T0"
+echo "signing: $MEMO"
+OUT=$(solana $SOLANA_FLAGS transfer --with-memo "$MEMO" "$ADDR" 0.000001 --allow-unfunded-recipient 2>&1) || { echo "$OUT"; echo "Transfer failed. Nothing was signed."; exit 1; }
+echo "$OUT"
+SIG=$(echo "$OUT" | grep -oE '[1-9A-HJ-NP-Za-km-z]{80,90}' | tail -1 || true)
+if [ -z "$SIG" ]; then echo "Could not read the signature from the output above. Start by hand: caffeinate -i python3 collect.py start --sig <signature>"; exit 1; fi
+echo "$SIG" > memo-signature.txt
+echo "signature saved to memo-signature.txt. Starting the collector; it waits until T0 $T0."
+exec caffeinate -i python3 collect.py start --sig "$SIG" $COLLECT_FLAGS

@@ -409,7 +409,13 @@ def main():
         if not args.sig:
             sys.exit("start needs --sig")
         h = prereg_hash()
-        t0 = t0_from_memo(fetch_tx(args.sig, args.rpc), h)
+        tx = None
+        for _ in range(12):  # a just-sent transaction can take a little while to show up
+            tx = fetch_tx(args.sig, args.rpc)
+            if tx:
+                break
+            time.sleep(5)
+        t0 = t0_from_memo(tx, h)
         if time.time() > t0 + START_GRACE and not args.force:
             sys.exit(f"T0 {iso(t0)} passed more than 5 minutes ago: early E1 rounds would be skipped. Use --force to accept that.")
         json.dump({"t0": t0, "iso": iso(t0), "sig": args.sig, "sha256": h}, open(t0_file, "w"))
