@@ -6,7 +6,7 @@ amount returns. A command you can run on your own holdings, and pre-registered e
 ## Check your own holdings (Python 3.9+, no installs, no wallet, no keys)
 
 ```
-git clone <this repo> && cd lab
+git clone https://github.com/plutohan/long-tail-lab && cd long-tail-lab
 python3 check.py examples/holdings.csv           # table
 python3 check.py examples/holdings.csv --json    # JSON for your own tooling
 python3 check.py --mint <mint> --amount 1500000
